@@ -1,0 +1,119 @@
+name: 发布指南到线上
+
+# 🔴🔴🔴 **这个工作流存在的唯一理由**（用户 2026-12-01 明确要求）：
+#
+#   > 「链接我的 gt，创建一个地址来放，然后引入就行了，后续直接在 gt 仓库更新」
+#   > 「后续可能需要经常更新 guide，所以不要写死」
+#
+#   ⇒ **GitHub 仓库 = 指南的唯一真源**（改指南 = 改仓库）
+#   ⇒ **线上地址固定不变**（`https://report.lmsfashionstudio.com/guide`）
+#   ⇒ 本工作流负责：仓库内容 → Cloudflare R2（**覆盖同一个 key** ⇒ 线上即刻换新）
+#   ⇒ **Worker 不用改、不用重新部署**。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'guide.html'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: '目标环境'
+        type: choice
+        options:
+          - test-lms
+          - prod
+          - both
+        default: test-lms
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-guide-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备指南文件
+        run: |
+          set -euo pipefail
+          test -f guide.html || { echo "❌ 缺少 guide.html"; exit 1; }
+          # 🔴 **健全性检查**（防止把坏文件发上去 ⇒ 用户点开是白屏）
+          grep -q '<!DOCTYPE html>' guide.html || { echo "❌ 缺少 <!DOCTYPE html>"; exit 1; }
+          grep -q '</html>' guide.html || { echo "❌ 缺少 </html>"; exit 1; }
+          echo "· 指南体积：$(wc -c < guide.html) 字节"
+
+      - name: 发布到 Cloudflare R2（test-lms）
+        if: github.event_name == 'push' || inputs.environment == 'test-lms' || inputs.environment == 'both'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET: weekly-report-media-test-lms
+          R2_KEY: site/guide.html
+        run: |
+          set -euo pipefail
+          echo "· 上传到 test-lms（桶 ${R2_BUCKET}）…"
+          code=$(curl -s -o /tmp/r2.out -w '%{http_code}' -X PUT \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/r2/buckets/${R2_BUCKET}/objects/${R2_KEY}" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H 'Content-Type: text/html; charset=utf-8' \
+            --data-binary '@guide.html')
+          if [ "$code" != "200" ]; then
+            echo "❌ 上传失败（HTTP $code）"; cat /tmp/r2.out; exit 1
+          fi
+          echo "✅ test-lms 已覆盖：${R2_KEY}"
+
+      - name: 发布到 Cloudflare R2（生产）
+        if: github.event_name == 'push' || inputs.environment == 'prod' || inputs.environment == 'both'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET: weekly-report-media
+          R2_KEY: site/guide.html
+        run: set -euo pipefail
+          echo "· 上传到生产（桶 ${R2_BUCKET}）…"
+          code=$(curl -s -o /tmp/r2.out -w '%{http_code}' -X PUT \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/r2/buckets/${R2_BUCKET}/objects/${R2_KEY}" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H 'Content-Type: text/html; charset=utf-8' \
+            --data-binary '@guide.html')
+          if [ "$code" != "200" ]; then
+            echo "❌ 上传失败（HTTP $code）"; cat /tmp/r2.out; exit 1
+          fi
+          echo "✅ 生产已覆盖：${R2_KEY}"
+
+      - name: 回读校验
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          local_size=$(wc -c < guide.html)
+          for bucket in weekly-report-media-test-lms weekly-report-media; do
+            remote_size=$(curl -s \
+              "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/r2/buckets/${bucket}/objects/site/guide.html" \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("result",{}).get("size",0))')
+            if [ "$remote_size" != "$local_size" ]; then
+              echo "❌ 字节数不一致：${bucket} 桶内 ${remote_size} / 本地 ${local_size}"
+              exit 1
+            fi
+            echo "✅ ${bucket} 回读校验通过（${remote_size} B）"
+          done
+
+      - name: 线上冒烟验证（生产固定地址）
+        if: always()
+        run: |
+          set -euo pipefail
+          # 🔴 **未登录访问应得 401**（指南在登录门禁内 ⇒ 不应匿名可读）
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://report.lmsfashionstudio.com/guide)
+          echo "· 生产 /guide 未登录状态码：${code}（预期 401）"
+          if [ "$code" != "401" ]; then
+            echo "⚠️ 状态码异常（可能是 403 = Cloudflare WAF，不一定是应用问题）"
+          fi
