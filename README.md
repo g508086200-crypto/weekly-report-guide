@@ -28,8 +28,29 @@ git push
 
 push 后 Actions 会自动跑；也可以在 Actions 页面 **手动触发**，选择目标环境（`test-lms` / `prod` / `both`）。
 
-- **push 自动触发** ⇒ 只发 **test-lms**（生产不自动发，避免误操作）
-- **手动触发** ⇒ 可选 `both` 同时发两个环境
+- **push 自动触发** ⇒ **test-lms 与生产一起发**（改一次，两个环境的固定地址同时换新）
+- **手动触发** ⇒ 可只发其中一个环境（用于「先在 test-lms 验证，再发生产」）
+
+> 🔴 **推送前请确认 `guide.html` 是完整可用的**：工作流会做健全性检查
+> （必须含 `<!DOCTYPE html>` 与 `</html>`），坏文件不会被发上去。
+
+### ⚠️ 一次性配置（仓库已配好，只需确认 Token）
+
+仓库 Secrets（**Settings → Secrets and variables → Actions**）：
+
+| 名称 | 值 | 状态 |
+|---|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | `a03a8257ade01e85f217e1235d77e068` | ✅ 已配置 |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API Token（需 R2 读写权限） | 🔴 **待配置** |
+
+**Token 的创建方式**（Cloudflare 后台 → My Profile → API Tokens → Create Token → Edit Cloudflare Workers）：
+
+| 项 | 值 |
+|---|---|
+| Permissions | `Workers R2 Storage` → **Read & Write** |
+| Account Resources | Include → 你的账号 `Admin@lmsfashionstudio.com's Account` |
+| Zone Resources | 不需要（R2 不绑 Zone） |
+
 
 ## 内容是怎么来的
 
