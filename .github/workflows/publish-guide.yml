@@ -53,7 +53,7 @@ jobs:
         if: github.event_name == 'push' || inputs.environment == 'test-lms' || inputs.environment == 'both'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_BUCKET: weekly-report-media-test-lms
           R2_KEY: site/guide.html
         run: |
@@ -73,7 +73,7 @@ jobs:
         if: github.event_name == 'push' || inputs.environment == 'prod' || inputs.environment == 'both'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_BUCKET: weekly-report-media
           R2_KEY: site/guide.html
         run: set -euo pipefail
@@ -91,7 +91,7 @@ jobs:
       - name: 回读校验
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           local_size=$(wc -c < guide.html)
